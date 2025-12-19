@@ -142,3 +142,13 @@ export interface HistoryItem {
   riskLevel: 'Low' | 'Medium' | 'High';
   overallScore: number;
 }
+
+export interface AgentActivity {
+  id: string;
+  name: string;
+  role: string;
+  status: 'idle' | 'searching' | 'analyzing' | 'complete' | 'error';
+  task?: string;
+}
+
+export type ProgressCallback = (activities: AgentActivity[]) => void;

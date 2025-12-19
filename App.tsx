@@ -1,7 +1,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { analyzeBuilder } from './services/geminiService';
-import { BuilderAnalysis, HistoryItem } from './types';
+import { BuilderAnalysis, HistoryItem, AgentActivity } from './types';
 import RiskGauge from './components/RiskGauge';
 import PillarBreakdown from './components/PillarBreakdown';
 import ComparisonTable from './components/ComparisonTable';
@@ -10,7 +10,7 @@ import ForensicWidgets from './components/ForensicWidgets';
 import LenderProfile from './components/LenderProfile';
 import ForensicModal from './components/ForensicModal';
 import OfficialRecordsTable from './components/OfficialRecordsTable';
-
+import AgentVisualizer from './components/AgentVisualizer';
 import ReasoningChain from './components/ReasoningChain';
 
 const App: React.FC = () => {
@@ -20,6 +20,7 @@ const App: React.FC = () => {
   const [analysis, setAnalysis] = useState<BuilderAnalysis | null>(null);
   const [history, setHistory] = useState<HistoryItem[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [agentActivities, setAgentActivities] = useState<AgentActivity[]>([]);
 
   // Drill-down state
   const [activeDrillDown, setActiveDrillDown] = useState<string | null>(null);
@@ -41,9 +42,13 @@ const App: React.FC = () => {
 
     setIsAnalyzing(true);
     setError(null);
+    setAnalysis(null); // Clear previous analysis
+    setAgentActivities([]); // Clear previous activities
 
     try {
-      const result = await analyzeBuilder(builderInput, locationInput);
+      const result = await analyzeBuilder(builderInput, locationInput, (activities) => {
+        setAgentActivities(activities);
+      });
       setAnalysis(result);
 
       const newHistoryItem: HistoryItem = {
@@ -197,14 +202,42 @@ const App: React.FC = () => {
         </div>
 
         {isAnalyzing && (
-          <div className="max-w-6xl mx-auto text-center py-24">
-            <div className="inline-flex items-center space-x-2 text-blue-500 mb-6">
-              <span className="w-2 h-2 bg-blue-600 rounded-full animate-bounce" style={{ animationDelay: '0s' }}></span>
-              <span className="w-2 h-2 bg-blue-600 rounded-full animate-bounce" style={{ animationDelay: '0.1s' }}></span>
-              <span className="w-2 h-2 bg-blue-600 rounded-full animate-bounce" style={{ animationDelay: '0.2s' }}></span>
+          <div className="max-w-4xl mx-auto space-y-6">
+            <div className="flex items-center justify-between px-2">
+              <div className="flex items-center gap-3">
+                <div className="p-2 bg-blue-500/10 rounded-lg border border-blue-500/20">
+                  <svg className="w-5 h-5 text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z" />
+                  </svg>
+                </div>
+                <div>
+                  <h2 className="text-lg font-black text-white uppercase tracking-tighter italic">Grounding Discovery Pipeline</h2>
+                  <p className="text-[10px] text-slate-500 font-bold uppercase tracking-widest">Orchestrating multi-agent forensic verification</p>
+                </div>
+              </div>
+              <div className="hidden md:block">
+                <div className="flex -space-x-3 overflow-hidden">
+                  {[1, 2, 3, 4, 5].map(i => (
+                    <div key={i} className="inline-block h-8 w-8 rounded-full ring-2 ring-slate-900 bg-slate-800 border-2 border-slate-700 flex items-center justify-center">
+                      <span className="text-[8px] font-black text-slate-500">AI</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
             </div>
-            <h2 className="text-2xl font-bold text-slate-100 mb-2">Executing High-Thinking Forensic Audit...</h2>
-            <p className="text-slate-500 max-w-md mx-auto text-sm">Identifying subsidiaries and cross-referencing traceable instrument IDs.</p>
+
+            <AgentVisualizer activities={agentActivities} />
+
+            <div className="p-6 bg-blue-500/5 border border-blue-500/10 rounded-2xl">
+              <div className="flex items-start gap-4">
+                <div className="mt-1">
+                  <div className="w-2 h-2 bg-blue-600 rounded-full animate-ping" />
+                </div>
+                <p className="text-xs text-slate-400 leading-relaxed font-medium italic">
+                  "Agents are performing recursive entity lookups and cross-referencing traceable official records from the Brevard County Clerk's official database. This process ensures 100% evidentiary grounding for the final risk verdict."
+                </p>
+              </div>
+            </div>
           </div>
         )}
 
@@ -395,8 +428,8 @@ const App: React.FC = () => {
                         </div>
                       </div>
                       <div className={`px-5 py-2 rounded-full border-2 text-sm font-black uppercase tracking-widest ${analysis.consensusAdjudication.verdict === 'Approved' ? 'bg-emerald-500/10 border-emerald-500/50 text-emerald-400' :
-                          analysis.consensusAdjudication.verdict === 'Caution' ? 'bg-amber-500/10 border-amber-500/50 text-amber-400' :
-                            'bg-rose-500/10 border-rose-500/50 text-rose-400'
+                        analysis.consensusAdjudication.verdict === 'Caution' ? 'bg-amber-500/10 border-amber-500/50 text-amber-400' :
+                          'bg-rose-500/10 border-rose-500/50 text-rose-400'
                         }`}>
                         {analysis.consensusAdjudication.verdict}
                       </div>

@@ -10,13 +10,34 @@ import {
   EvidenceItem,
   OfficialRecord,
   ReasoningStep,
-  GroundedClaim
+  GroundedClaim,
+  AgentActivity,
+  ProgressCallback
 } from "../types";
 import { validateSource } from "./sourceValidator";
 
 const ai = new GoogleGenAI({ apiKey: process.env.API_KEY || '' });
 
 const MODEL_NAME = 'gemini-3-flash-preview';
+
+// Dynamic Thinking Level Configuration
+const ENV_THINKING_LEVEL = (process.env.THINKING_LEVEL || 'medium').toLowerCase();
+
+const getThinkingLevel = (): ThinkingLevel => {
+  switch (ENV_THINKING_LEVEL) {
+    case 'low': return ThinkingLevel.LOW;
+    case 'high': return ThinkingLevel.HIGH;
+    default: return ThinkingLevel.MEDIUM;
+  }
+};
+
+const getThinkingBudget = (): number => {
+  switch (ENV_THINKING_LEVEL) {
+    case 'low': return 4096;
+    case 'high': return 16384;
+    default: return 8192;
+  }
+};
 
 interface EntityResult {
   entities: { name: string; type: string; sourceUrl: string }[];
@@ -55,11 +76,35 @@ const calculateForensicRiskScore = (stats: ForensicStats): { score: number; dedu
   return { score: Math.max(0, score), deductions };
 };
 
-export const analyzeBuilder = async (builderName: string, location: string): Promise<BuilderAnalysis> => {
+export const analyzeBuilder = async (
+  builderName: string,
+  location: string,
+  onProgress?: ProgressCallback
+): Promise<BuilderAnalysis> => {
   const reasoningChain: ReasoningStep[] = [];
+
+  // Initialize Team
+  const activities: AgentActivity[] = [
+    { id: '1', name: 'Entity Discovery', role: 'Forensic Researcher', status: 'idle' },
+    { id: '2', name: 'Record Researcher', role: 'Clerk Specialist', status: 'idle' },
+    { id: '3', name: 'Credit Profiler', role: 'Conservative Juror', status: 'idle' },
+    { id: '4', name: 'Risk Detective', role: 'Radical Juror', status: 'idle' },
+    { id: '5', name: 'Adjudicator', role: 'Chief Consensus', status: 'idle' }
+  ];
+
+  const updateStatus = (id: string, status: AgentActivity['status'], task?: string) => {
+    const idx = activities.findIndex(a => a.id === id);
+    if (idx !== -1) {
+      activities[idx].status = status;
+      activities[idx].task = task;
+      onProgress?.([...activities]);
+    }
+  };
 
   try {
     // STAGE 1: Entity Discovery
+    updateStatus('1', 'searching', `Scouring for subsidiaries of ${builderName}...`);
+
     reasoningChain.push({
       step: 1,
       action: "Entity Discovery",
@@ -71,13 +116,13 @@ export const analyzeBuilder = async (builderName: string, location: string): Pro
     const stage1Prompt = `
       You are a corporate research analyst.
       TASK: Identify all legal entities (Subsidiaries, SPEs, LLCs) related to "${builderName}" in "${location}".
-      
+
       SEARCH FOR:
       1. The exact registered business name
       2. Subsidiaries and SPEs (Special Purpose Entities)
       3. Principal officers and their other companies
       4. DBA (Doing Business As) names
-      
+
       OUTPUT: JSON object with "entities" array.
       EVIDENCE MANDATE: Include the "sourceUrl" for each entity discovered.
     `;
@@ -115,6 +160,9 @@ export const analyzeBuilder = async (builderName: string, location: string): Pro
     reasoningChain[0].model = MODEL_NAME;
 
     // STAGE 2: Record Retrieval
+    updateStatus('1', 'complete', 'Entities mapped.');
+    updateStatus('2', 'searching', `Retrieving official records from ${location} Clerk...`);
+
     reasoningChain.push({
       step: 2,
       action: "Record Retrieval",
@@ -127,12 +175,12 @@ export const analyzeBuilder = async (builderName: string, location: string): Pro
       You are a county records researcher.
       ENTITIES TO SEARCH: ${JSON.stringify(entities.map(e => e.name))}
       LOCATION: "${location}"
-      
+
       SEARCH county clerk official records for these entities.
       FOCUS ON: Deeds, Deeds of Trust, Mortgages, Releases, Notices of Default, Liens.
-      
+
       OUTPUT: JSON object with "records" array.
-      
+
       CRITICAL URL POLICY:
       - For "documentUrl", ONLY use URLs that appear DIRECTLY in your Google Search results.
       - If you cannot find a direct link to the document, set "documentUrl" to null.
@@ -190,6 +238,9 @@ export const analyzeBuilder = async (builderName: string, location: string): Pro
     reasoningChain[1].model = MODEL_NAME;
 
     // STAGE 3: Final Risk Analysis
+    updateStatus('2', 'complete', `${records.length} records verified.`);
+    updateStatus('5', 'analyzing', 'Synthesizing forensic metrics...');
+
     reasoningChain.push({
       step: 3,
       action: "Forensic Risk Analysis",
@@ -204,15 +255,15 @@ export const analyzeBuilder = async (builderName: string, location: string): Pro
       LOCATION: "${location}"
       RELATED ENTITIES: ${JSON.stringify(entities)}
       VERIFIED RECORDS: ${JSON.stringify(records)}
-      
+
       TASK: Execute a deep forensic audit and produce a structured JSON report.
-      
+
       DYNAMIC BENCHMARK MANDATE:
       Research the current official averages for "${location}" (or state if county not available) regarding:
       1. Average days for a Deed of Trust to be released.
       2. Average foreclosure/Notice of Default rate for commercial builders.
       3. Typical debt-per-lot or LTV for new construction.
-      
+
       OUTPUT: Complete JSON report following the provided schema.
     `;
 
@@ -222,7 +273,7 @@ export const analyzeBuilder = async (builderName: string, location: string): Pro
       config: {
         tools: [{ googleSearch: {} }],
         thinkingConfig: {
-          thinkingLevel: ThinkingLevel.HIGH,
+          thinkingLevel: getThinkingLevel(),
           includeThoughts: true
         },
         maxOutputTokens: 30000,
@@ -287,7 +338,7 @@ export const analyzeBuilder = async (builderName: string, location: string): Pro
     reasoningChain[2].model = MODEL_NAME;
     reasoningChain[2].thoughts = stage3Response.candidates?.[0]?.avgLogprobs !== undefined ? "Thoughts processed" : undefined; // Simplified for now, in reality we'd extract actual thoughts if available in the model response
 
-    // Note: To get actual thoughts, we need to inspect the response candidates. 
+    // Note: To get actual thoughts, we need to inspect the response candidates.
     // If includeThoughts is true, they should be in candidates[0].thought
     const rawThoughts = (stage3Response.candidates?.[0] as any)?.thought;
     if (rawThoughts) {
@@ -370,7 +421,7 @@ export const analyzeBuilder = async (builderName: string, location: string): Pro
     }
 
     // ENSEMBLE ORCHESTRATION HELPERS
-    const THINKING_BUDGET = 8192; // Medium thinking level for consensus members
+    const THINKING_BUDGET = getThinkingBudget();
 
     const runSingleAgent = async (prompt: string, temperature = 0.5): Promise<string> => {
       try {
@@ -381,6 +432,7 @@ export const analyzeBuilder = async (builderName: string, location: string): Pro
             tools: [{ googleSearch: {} }], // Added tools for consistency with other calls
             temperature,
             thinkingConfig: {
+              thinkingLevel: getThinkingLevel(),
               thinkingBudget: THINKING_BUDGET
             },
             maxOutputTokens: 30000,
@@ -397,6 +449,10 @@ export const analyzeBuilder = async (builderName: string, location: string): Pro
     // ... inside analyzeBuilder, after Stage 3 ...
 
     // PHASE 4: Multi-Agent Jury (Consensus)
+    updateStatus('5', 'idle', 'Waiting for jury deliberation...');
+    updateStatus('3', 'analyzing', 'Reviewing findings for conservative bias...');
+    updateStatus('4', 'searching', 'Investigating hidden risk vectors...');
+
     reasoningChain.push({
       step: 4,
       action: "Multi-Agent Jury",
@@ -428,7 +484,12 @@ export const analyzeBuilder = async (builderName: string, location: string): Pro
     const juryA = JSON.parse(juryAResponse);
     const juryB = JSON.parse(juryBResponse);
 
+    updateStatus('3', 'complete', 'Review finalized.');
+    updateStatus('4', 'complete', 'Deep-dive concluded.');
+
     // PHASE 5: Consensus Adjudication
+    updateStatus('5', 'analyzing', 'Adjudicating final risk verdict...');
+
     reasoningChain.push({
       step: 5,
       action: "Consensus Adjudication",
@@ -443,7 +504,7 @@ export const analyzeBuilder = async (builderName: string, location: string): Pro
       PRIMARY AUDIT: ${JSON.stringify(forensicStats)}
       JURY A (Conservative): ${juryAResponse}
       JURY B (Radical): ${juryBResponse}
-      
+
       TASK: Reconcile all views and provide the final adjudicated risk verdict.
       OUTPUT: JSON object with "summary" (string), "finalAdjudicatedScore" (number), and "verdict" (string: Approved|Caution|Rejected).
     `;
@@ -452,6 +513,7 @@ export const analyzeBuilder = async (builderName: string, location: string): Pro
     const consensus = JSON.parse(finalAdjudicationResponse);
 
     reasoningChain[4].finding = `Verdict: ${consensus.verdict}. Final Score: ${consensus.finalAdjudicatedScore}`;
+    updateStatus('5', 'complete', `Verdict reached: ${consensus.verdict}`);
 
     return {
       id: crypto.randomUUID(),
@@ -506,6 +568,7 @@ export const analyzeBuilder = async (builderName: string, location: string): Pro
       consensusAdjudication: consensus
     };
   } catch (error) {
+    activities.forEach(a => { if (a.status !== 'complete') updateStatus(a.id, 'error', 'Analysis failed'); });
     console.error("Forensic analysis failure:", error);
     throw error;
   }
