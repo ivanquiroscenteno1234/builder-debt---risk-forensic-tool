@@ -1,0 +1,7 @@
+{
+  "name": "Builder Debt & Risk Forensic Tool",
+  "description": "Professional fintech dashboard for forensic debt analysis, lender profiling, and payment health tracking.",
+  "requestFramePermissions": [
+    "geolocation"
+  ]
+}
